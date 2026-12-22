@@ -20,6 +20,9 @@ CONF_RX_DELAY = "rx_delay"
 CONF_TX_DELAY = "tx_delay"
 CONF_SYNCED = "synced"
 CONF_REQUESTS = "requests"
+CONF_RESPOND_WHEN_UNSYNCED = "respond_when_unsynced"
+CONF_MIN_LOCK_TIME = "min_lock_time"
+CONF_HOLDOVER = "holdover"
 
 ntp_server_ns = cg.esphome_ns.namespace("ntp_server")
 NTPServer = ntp_server_ns.class_("NTPServer", cg.Component, gps.GPSListener)
@@ -35,6 +38,14 @@ CONFIG_SCHEMA = cv.All(
             # so the usual calibration for rx_delay is negative.
             cv.Optional(CONF_RX_DELAY, default="0us"): cv.time_period_microseconds,
             cv.Optional(CONF_TX_DELAY, default="0us"): cv.time_period_microseconds,
+            cv.Optional(CONF_RESPOND_WHEN_UNSYNCED, default=True): cv.boolean,
+            cv.Optional(
+                CONF_MIN_LOCK_TIME, default="0s"
+            ): cv.positive_time_period_microseconds,
+            cv.Optional(CONF_HOLDOVER, default="30s"): cv.All(
+                cv.positive_time_period_microseconds,
+                cv.Range(min=cv.TimePeriod(seconds=1)),
+            ),
             cv.Optional(CONF_SYNCED): binary_sensor.binary_sensor_schema(
                 icon="mdi:satellite-uplink",
             ),
@@ -79,6 +90,9 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_port(config[CONF_PORT]))
     cg.add(var.set_rx_delay_us(config[CONF_RX_DELAY].total_microseconds))
     cg.add(var.set_tx_delay_us(config[CONF_TX_DELAY].total_microseconds))
+    cg.add(var.set_respond_when_unsynced(config[CONF_RESPOND_WHEN_UNSYNCED]))
+    cg.add(var.set_min_lock_time_us(config[CONF_MIN_LOCK_TIME].total_microseconds))
+    cg.add(var.set_holdover_us(config[CONF_HOLDOVER].total_microseconds))
 
     if synced_config := config.get(CONF_SYNCED):
         sens = await binary_sensor.new_binary_sensor(synced_config)

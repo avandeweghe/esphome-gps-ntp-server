@@ -24,7 +24,6 @@ static constexpr int64_t NMEA_MAX_AGE_US = 950 * 1000;     // ... or by more (el
 static constexpr int64_t PPS_MIN_INTERVAL_US = 500 * 1000;  // ISR ignores edges closer than this (glitches)
 static constexpr int64_t PPS_TIMEOUT_US = 2 * 1000 * 1000;  // no edge for this long: not locked
 static constexpr int64_t GPS_VALID_US = 3 * 1000 * 1000;    // no NMEA fix/time for this long: not locked
-static constexpr int64_t HOLDOVER_US = 30 * 1000 * 1000;    // keep serving stratum 1 this long after losing lock
 static constexpr int64_t MAX_STEP_US = 100 * 1000;          // PPS-derived offset may not jump more than this
 static constexpr uint32_t BIND_RETRY_MS = 5000;
 static constexpr uint32_t PUBLISH_INTERVAL_MS = 1000;
@@ -90,8 +89,12 @@ void NTPServer::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "  Port: %u\n"
                 "  RX delay: %" PRId32 " us\n"
-                "  TX delay: %" PRId32 " us",
-                this->port_, this->rx_delay_us_, this->tx_delay_us_);
+                "  TX delay: %" PRId32 " us\n"
+                "  Respond when unsynced: %s\n"
+                "  Minimum lock time: %" PRId32 " s\n"
+                "  Holdover: %" PRId32 " s",
+                this->port_, this->rx_delay_us_, this->tx_delay_us_, YESNO(this->respond_when_unsynced_),
+                static_cast<int32_t>(this->min_lock_us_ / 1000000), static_cast<int32_t>(this->holdover_us_ / 1000000));
   LOG_BINARY_SENSOR("  ", "Synced", this->synced_binary_sensor_);
   LOG_SENSOR("  ", "Requests", this->requests_sensor_);
 }
@@ -190,7 +193,13 @@ void NTPServer::loop() {
   const bool gps_ok = this->last_gps_valid_us_ != 0 && now - this->last_gps_valid_us_ <= GPS_VALID_US;
   const bool pps_ok = this->last_count_ != 0 && now - this->last_pps_us_ <= PPS_TIMEOUT_US;
   const bool locked = this->have_second_ && pps_ok && gps_ok;
-  if (locked)
+  if (!locked) {
+    this->lock_since_us_ = 0;
+  } else if (this->lock_since_us_ == 0) {
+    this->lock_since_us_ = now;
+  }
+  // min_lock_time gates entering the synced state; a dropout shorter than the holdover resumes at once.
+  if (locked && (this->serving_ || now - this->lock_since_us_ >= this->min_lock_us_))
     this->publish_clock_(true, now);
   if (locked != this->locked_) {
     this->locked_ = locked;
@@ -198,7 +207,7 @@ void NTPServer::loop() {
   }
 
   const ClockState c = this->read_clock_();
-  const bool serving = c.have && c.last_lock_us != 0 && now - c.last_lock_us <= HOLDOVER_US;
+  const bool serving = c.have && c.last_lock_us != 0 && now - c.last_lock_us <= this->holdover_us_;
   if (serving != this->serving_) {
     if (serving) {
       ESP_LOGI(TAG, "Synchronized to GPS PPS, serving stratum 1");
@@ -283,7 +292,9 @@ void NTPServer::handle_request_(struct udp_pcb *pcb, struct pbuf *p, const ip_ad
 
   // One snapshot of the clock for both timestamps.
   const ClockState c = this->read_clock_();
-  const bool serving = c.have && c.last_lock_us != 0 && t_rx - c.last_lock_us <= HOLDOVER_US;
+  const bool serving = c.have && c.last_lock_us != 0 && t_rx - c.last_lock_us <= this->holdover_us_;
+  if (!serving && !this->respond_when_unsynced_)
+    return;
 
   uint8_t resp[NTP_PACKET_LEN];
   memset(resp, 0, sizeof(resp));

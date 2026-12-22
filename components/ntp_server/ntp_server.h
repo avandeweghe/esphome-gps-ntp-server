@@ -36,6 +36,9 @@ class NTPServer final : public Component, public gps::GPSListener {
   void set_port(uint16_t port) { this->port_ = port; }
   void set_rx_delay_us(int32_t us) { this->rx_delay_us_ = us; }
   void set_tx_delay_us(int32_t us) { this->tx_delay_us_ = us; }
+  void set_respond_when_unsynced(bool respond) { this->respond_when_unsynced_ = respond; }
+  void set_min_lock_time_us(int64_t us) { this->min_lock_us_ = us; }
+  void set_holdover_us(int64_t us) { this->holdover_us_ = us; }
 
   ~NTPServer() { this->stop_server_(); }
 
@@ -69,6 +72,10 @@ class NTPServer final : public Component, public gps::GPSListener {
   uint16_t port_{123};
   int32_t rx_delay_us_{0};
   int32_t tx_delay_us_{0};
+  // Set from config before setup, read-only afterwards.
+  bool respond_when_unsynced_{true};
+  int64_t min_lock_us_{0};
+  int64_t holdover_us_{30 * 1000 * 1000};
   struct udp_pcb *pcb_{nullptr};
 
   // Written by the PPS ISR, read by the main loop; guarded by pps_mux_.
@@ -92,6 +99,7 @@ class NTPServer final : public Component, public gps::GPSListener {
   bool serving_known_{false};
   bool synced_published_{false};
   bool locked_{false};
+  int64_t lock_since_us_{0};  ///< start of the current unbroken PPS + GPS lock, 0 = not locked
   uint32_t last_requests_pub_{0};
   uint32_t last_requests_ms_{0};
   bool requests_published_{false};
